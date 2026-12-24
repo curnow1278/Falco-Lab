@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Falco Lab · Inside a language model</title><link rel="stylesheet" href="studio.css"><script defer src="lab.js"></script></head>
+<body><header><a href="#home"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#7041cd"/><path fill="white" d="M4 7l24 4-8 4-9 12 2-11 9-4-11 2z"/></svg> Falco Lab</a><small id="progress"></small></header>
+<nav><a href="#home">Lessons</a><a href="#lab">Experiment</a><a href="#review">Review</a></nav>
+<main><section id="home"><div class="intro"><b>UNIT 01 &nbsp; / &nbsp; FIRST PRINCIPLES</b><h1>How does a model<br>choose the next token?</h1><p>Follow five words through a tiny language model.<br>No Python setup or GPU needed.</p></div>
+<div id="list"></div><p class="note">Progress stays in this browser. Bookmark any step to open it on another device.</p></section>
+<section hidden id="ids" data-title="Words become addresses" data-sub="Token IDs · 2 min">
+<p>Imagine an image classifier, but instead of choosing between cat and dog, it chooses the next piece of text. Each possible output is called a <strong>token</strong>.</p>
+<article><h2>Try a lookup</h2><p>Tap a token in our prompt. Which number does the model see?</p><div id="tokens"></div><output id="lookup"></output><details><summary>Show the entire vocabulary</summary><pre>0  red       1  blue     2  is
+3  the       4  color    5  of
+6  ?</pre></details></article>
+<p>Our tokenizer gives each word or punctuation mark one ID. Real tokenizers can split a word into several pieces. Either way, an ID is just an address. Being token 6 doesn’t make “?” twice as important as token 3.</p>
+<pre>ids = [3, 4, 2, 0, 6]</pre></section>
+<section hidden id="rows" data-title="Look up a vector" data-sub="Embeddings & shapes · 3 min">
+<p>Think of a pandas table. Each row describes one token. The token ID tells us which row to fetch. That row of numbers is its <strong>embedding</strong>.</p>
+<article><h2>From seven rows to five</h2><p>We gave each row three columns: red, blue and question. Try changing the prompt.</p><select aria-label="Prompt color" id="word"><option>red</option><option>blue</option></select><pre id="matrix"></pre><code>x = EMBED[ids]</code></article>
+<p>The whole table has shape <strong>7 × 3</strong>. The prompt has five positions, so the lookup returns <strong>5 × 3</strong>. Repeating a token would repeat its row, not grow the vocabulary.</p>
+<details><summary>Does a real model have a “red” column?</summary><p>Not usually. We chose these numbers by hand to isolate one operation. Training normally learns vectors whose information is spread across many dimensions.</p></details>
+<details><summary>How much memory does the table need?</summary><p>Multiply rows by columns by bytes per value. With 10,000 tokens, 512 columns and four-byte FP32 values, that’s 20,480,000 bytes, or 20.48 MB. This counts only the table.</p></details></section>
+<section hidden id="attention" data-title="Read the surrounding words" data-sub="Queries, keys & values · 3 min">
+<p>In “river bank” and “savings bank”, the same token ID for “bank” retrieves the same starting vector. How can the two meanings diverge? <strong>Attention mixes in information from other positions.</strong></p>
+<article><h2>What does “?” need?</h2><p>In our toy model the last token asks for a color. Here’s how one attention head answers.</p><p><b>Query</b> · What am I looking for?<br>The question mark produces the number 2.</p><p><b>Keys</b> · Which positions match?<br>Only the color has a nonzero key, also 2.</p><pre>words    the  color  is  red  ?
+keys       0      0   0    2  0
+scores     0      0   0    4  0</pre><p><b>Values</b> · What information comes back?<br>The red position carries [1, 0, 0]. Blue would match just as strongly but carry [0, 1, 0].</p></article>
+<p>Softmax turns the scores into weights that sum to one. The head takes a weighted sum of the values. Try changing the query in the <a href="#lab">experiment</a>.</p>
+<details><summary>Where did the 4 come from?</summary><p>Each score is the query–key dot product divided by the square root of the key dimension. Here each key has just one number, so we get 2 × 2 ÷ √1 = 4.</p></details></section>
+<section hidden id="decode" data-title="Generate, then reuse" data-sub="Logits, prefill & KV cache · 3 min">
+<p>Attention chooses which <em>positions</em> to read. A separate layer scores the possible <em>next tokens</em>. Those raw scores are called logits.</p>
+<article><h2>One prompt, two predictions</h2><b>01 &nbsp; Prefill</b><pre>the   color   is   red   ?</pre><p>Process all five positions. The final row gives seven logits, one per vocabulary entry. Softmax converts them to probabilities. We pick the highest: <strong>red</strong>.</p><b>02 &nbsp; Decode</b><pre>the   color   is   red   ?  | red
+└────── cached K and V ───┘    ↑ new</pre><p>Feed the chosen token back in. Compute its query, key and value. Its query can read all six positions, but we only calculate one new row of keys and values. This predicts the <em>second</em> generated token.</p></article>
+<p>Why can we reuse the old rows? A causal mask stops earlier positions from seeing later ones. Appending a token can’t change what an earlier position saw. Editing an earlier word is different: later cached rows may need recomputing.</p>
+<details><summary>Check it with PyTorch</summary><p><a href="lesson_01.py" download>Download lesson_01.py</a> and run:</p><pre>python lesson_01.py red</pre><p>The script compares all seven logits with and without caching. Its repeated “red” is a limitation of our hand-built weights, not a cache error.</p></details></section>
+<section hidden id="lab"><b>INTERACTIVE LAB</b><h1>Two kinds of softmax</h1><p>Switch the color. Then slide the query down to zero. Do equal attention weights mean equal next-token probabilities?</p>
+<article><label>the color is <select id="color"><option>red</option><option>blue</option></select> ?</label><p><label>Query strength · <output id="strength"></output><input id="q" type="range" min="0" max="3" step="0.1" value="2"></label></p><h2>Where does “?” look?</h2><div id="positions"></div><h2>What comes next?</h2><div id="predictions"></div><p id="result" aria-live="polite"></p><button id="reset">Reset experiment</button></article>
+<details><summary>Follow the arithmetic</summary><p id="math"></p><p>At query zero each position gets 20%. But only the color carries a nonzero value. Its logit still beats the others. Equal attention is not equal prediction.</p></details><a class="next" href="#review">Test yourself →</a></section>
+<section hidden id="review"><b>KNOWLEDGE CHECK</b><h1>Can you trace a token?</h1><p>Choose an answer for instant feedback. You can retry any question.</p><div id="quiz"></div><p id="score" role="status"></p><button id="again">Start over</button> <a href="#home">Back to lessons</a></section></main></body></html>
