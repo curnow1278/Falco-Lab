@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>00 · The Transformer forward pass — Falco Lab</title><link rel="stylesheet" href="studio.css"><link rel="stylesheet" href="trace.css"><script defer src="trace.js"></script></head>
+<body><header><a href="#top"><strong>FALCO</strong> / LAB</a><span>INFERENCE SYSTEMS</span><a href="./">01 · Cached decoding →</a></header>
+<div class="layout"><aside><small>00 / ARCHITECTURE REVIEW</small><nav>
+<a href="#map">01 &nbsp; Architecture</a><a href="#qkv">02 &nbsp; Q, K and V</a><a href="#trace">03 &nbsp; Matrix explorer</a><a href="#mha">04 &nbsp; Multiple heads</a><a href="#forward">05 &nbsp; Full forward pass</a><a href="#generation">06 &nbsp; Inference timeline</a><a href="#cache">07 &nbsp; KV cache</a><a href="#lab">08 &nbsp; PyTorch lab</a></nav><a href="lesson_00.py" download>↓ Download lab script</a></aside>
+<main id="top"><div class="intro"><small>00 &nbsp; / &nbsp; TRANSFORMER REVIEW</small><h1>From a matrix product to the next token</h1><p>When a decoder generates a word, which matrices does it multiply again, and which can it keep? Follow a translation example through one complete forward pass.</p><div class="meta">Prerequisites: matrix multiplication, softmax, residual connections. No prior inference experience required.</div></div>
+<section id="map"><h2>01 &nbsp; Two sequences, three attention calls</h2>
+<p>Translate “the sky is blue” into French. The source is complete. On the target side we have only the beginning-of-sequence marker and two words. We want a distribution for the next word.</p>
+<div class="flow"><div><small>SOURCE · 4 POSITIONS</small><strong>the · sky · is · blue</strong>Bidirectional self-attention<br>↓<br>Encoder memory M</div><div><small>TARGET · 3 POSITIONS</small><strong>〈BOS〉 · le · ciel</strong>Masked self-attention<br>↓<br>Decoder states U</div></div>
+<div class="join">Cross-attention: <strong>U asks, M supplies keys and values</strong><br>↓ &nbsp; Residual + feed-forward block + output head<br>Next-token logits · a trained model might favor <em>est</em></div>
+<p>We use one token per word for shape bookkeeping. The accompanying script uses the same lengths but random weights. It tests execution, not translation quality.</p>
+<p><strong>Encoder</strong> and <strong>decoder</strong> describe modules. <strong>Prefill</strong> and <strong>decode</strong> describe when and how we run the decoder. A decoder-only language model has both inference phases without needing a Transformer encoder.</p>
+<details><summary>Which architecture does this describe?</summary><p>The original Transformer has both stacks. Our runnable variant uses pre-normalization, learned positions and GELU rather than the original post-normalization, sinusoidal positions and ReLU. In a decoder-only model, remove the source stack and cross-attention. Feed the prompt through causal self-attention. A multimodal system may instead project encoder outputs into the decoder sequence. The presence of an image encoder alone does not tell you whether the decoder uses cross-attention.</p></details></section>
+<section id="qkv"><h2>02 &nbsp; Recover Q, K and V from the weights</h2>
+<p>Ignore batch and heads for a moment. Put one token vector per row. Let X contain the rows requesting information and Z the rows available to read. For a single head with width d:</p>
+<div class="eq">Q = X W<sub>Q</sub> &nbsp; [T × D] [D × d] → [T × d]<br>K = Z W<sub>K</sub> &nbsp; [S × D] [D × d] → [S × d]<br>V = Z W<sub>V</sub> &nbsp; [S × D] [D × d] → [S × d]</div>
+<p>The W matrices are learned parameters, shared across positions. Q, K and V are activations computed from the current input. Even when X = Z, the three projections generally differ. A projection mixes <em>features within each row</em>. Attention is where information moves <em>between rows</em>.</p>
+<div class="eq">L = Q Kᵀ / √d + mask &nbsp; [T × S]<br>A = softmax<sub>across keys</sub>(L) &nbsp; [T × S]<br>Y = A V &nbsp; [T × d]</div>
+<p>Entry Lᵢⱼ compares query i with key j. Each row of A sums to one. Output yᵢ is the weighted sum of the <strong>values</strong>, not the keys. This separation lets a row match on one feature and return a different one.</p>
+<table><thead><tr><th>Call</th><th>Q from</th><th>K, V from</th><th>Scores</th></tr></thead><tbody><tr><td>Encoder self</td><td>Source</td><td>Source</td><td>4 × 4</td></tr><tr><td>Decoder self</td><td>Target</td><td>Target</td><td>3 × 3</td></tr><tr><td>Decoder cross</td><td>Target</td><td>Memory</td><td>3 × 4</td></tr></tbody></table>
+<p>Only decoder self-attention needs a causal mask here. The encoder and cross-attention can read the complete source. With padded batches, also mask padding keys. Self versus cross describes where the inputs come from, not whether the matrix is square.</p>
+<details><summary>Why divide by √d rather than d?</summary><p>For independent, zero-mean, unit-variance query and key coordinates, the dot product sums d independent products. Its variance is d, so its standard deviation is √d. Dividing by √d keeps the typical score scale roughly constant as width grows, reducing softmax saturation. The assumptions motivate the factor; they aren’t guarantees about trained activations.</p></details></section>
+<section id="trace"><h2>03 &nbsp; Trace one head by hand</h2><p>Keep the sequence lengths but reduce D to 3 and d to 2. These illustrative inputs are independent snapshots at each attention call, not the learned activations of the Python model. Select a query row. Follow its highlight through the products.</p>
+<article><div class="controls"><label>Attention call<select id="mode"><option value="self">Decoder self</option><option value="cross">Decoder cross</option><option value="encoder">Encoder self</option></select></label><label>Query position<select id="row"></select></label></div>
+<div id="inputs" class="matrices"></div><h3>1 / Project each row</h3><div id="projections" class="matrices"></div><p id="dot"></p><h3>2 / Compare and normalize</h3><div id="scores" class="matrices"></div><h3>3 / Read the values</h3><div id="values" class="matrices"></div><p id="readout" aria-live="polite"></p><div class="meta">Zero-based indices. Display rounded to three decimals; computation uses unrounded values. −∞ marks forbidden scores.</div></article>
+<details><summary>Check yourself: decoder self, row 1</summary><p>Input [0, 1, 1] gives q₁ = [1, 2]. The first two keys are [2, 1] and [1, 1]. Their dot products are 4 and 3. Key 2 is in the future, so the attention weights are approximately [0.670, 0.330, 0]. The first two values are [1, 1] and [−1, 2]. The weighted result is [0.340, 1.330]. Switch to cross-attention: row 1 can now read all four source positions.</p></details></section>
+<section id="mha"><h2>04 &nbsp; Restore the head and batch axes</h2>
+<p>Our PyTorch model uses B = 1, D = 32 and H = 4, so d = 8. Instead of four separate query projections, place the four W<sub>Q</sub> matrices side by side. One multiplication gives all four heads. Reshaping then exposes the head dimension.</p>
+<pre># Decoder cross-attention · batch first
+q = q_proj(x)                   # 1, 3, 32
+q = q.view(1, 3, 4, 8)          # B, T, H, d
+q = q.transpose(1, 2)           # 1, 4, 3, 8
+# k and v from memory:            1, 4, 4, 8
+scores = q @ k.transpose(-2, -1) # 1, 4, 3, 4
+a = (scores / 8**0.5).softmax(-1)
+y = a @ v                       # 1, 4, 3, 8
+y = y.transpose(1, 2).reshape(1, 3, 32)
+update = out_proj(y)            # 1, 3, 32</pre>
+<p>The heads normalize independently. Concatenation puts their outputs next to each other; W<sub>O</sub> mixes their channels before the residual addition. The update has the query sequence length, even if the memory is much longer.</p>
+<details><summary>Why is PyTorch’s weight transposed?</summary><p>We wrote row vectors times a [D, d] matrix. PyTorch stores <code>nn.Linear(D, d).weight</code> as [d, D] and computes <code>x @ weight.T + bias</code>. The example disables projection biases. A fused QKV projection for self-attention can output 3D channels because all three projections share an input. For cross-attention, K and V can share a projection call, but Q comes from another sequence.</p></details></section>
+<section id="forward"><h2>05 &nbsp; Assemble the full forward pass</h2><p>Start with integer IDs, look up a D-dimensional vector for each, and add a learned position vector. These positions distinguish order. Lesson 01 replaces them with rotations of Q and K.</p>
+<pre>source = token(src) + position(0 … 3)
+target = token(tgt) + position(0 … 2)</pre>
+<p>Let N denote a separate LayerNorm at each site. SA includes all heads and the output projection. FF is a position-wise MLP: 32 → 128 → 32 with GELU between linear maps. Each line below updates the state used by the next.</p>
+<pre># Encoder block
+x = source
+x = x + SA(N(x))
+x = x + FF(N(x))
+M = N(x)                       # [1,4,32]
+
+# Decoder block
+u = target
+u = u + causal_SA(N(u))
+u = u + cross(Q_from=N(u), KV_from=M)
+u = u + FF(N(u))
+logits = vocab_projection(N(u)) # [1,3,64]</pre>
+<p>LayerNorm normalizes features within a token. Residual additions preserve a direct path for the old representation. The MLP changes features independently at each position. In a deeper network, repeat each block with its own parameters, keeping the final normalization outside the stack.</p>
+<h3>Which row predicts which token?</h3><pre>Decoder input    BOS     le     ciel
+Training label   le      ciel   est</pre><p>Teacher forcing supplies the correct preceding tokens so training can score all rows in parallel. The causal mask prevents a row from reading the token it must predict. During generation only the final row supplies the next-token distribution. Softmax here runs across <strong>64 vocabulary entries</strong>, not over attention keys. Greedy decoding takes the largest logit; sampling draws from a distribution.</p></section>
+<section id="generation"><h2>06 &nbsp; Encode, prefill, decode</h2><p>Step through one request. The French words illustrate a possible continuation; the shapes match the script. Notice when the first prediction becomes available.</p>
+<article><label>Execution step <input id="step" type="range" min="0" max="4" value="1"></label><div id="timeline" aria-live="polite"></div><button id="prev">← Back</button> <button id="next">Next →</button></article>
+<p>Encoding the source into contextual states is not tokenization. Prefill is not a separate learned layer: it is a forward pass over the available decoder prefix. Decode runs the same decoder weights on newly supplied positions. After choosing a token, it is not in the cache until it passes through the decoder.</p></section>
+<section id="cache"><h2>07 &nbsp; Two caches with different lifetimes</h2>
+<table><thead><tr><th>Per layer</th><th>After prefill</th><th>After 3 steps</th></tr></thead><tbody><tr><td>Self K or V</td><td>1 × 4 × 3 × 8</td><td>1 × 4 × 6 × 8</td></tr><tr><td>Cross K or V</td><td>1 × 4 × 4 × 8</td><td>1 × 4 × 4 × 8</td></tr></tbody></table>
+<p><strong>Self-attention:</strong> old target rows cannot see future tokens. Appending one leaves their representations unchanged. Concatenate the new K and V along the position axis. Only the new query is needed because we are not asking for updated outputs at old positions.</p>
+<div class="eq">K′ = concat(K<sub>past</sub>, k<sub>new</sub>)<br>V′ = concat(V<sub>past</sub>, v<sub>new</sub>)<br>y<sub>new</sub> = softmax(q<sub>new</sub> K′ᵀ / √d) V′</div>
+<p><strong>Cross-attention:</strong> the source memory and projection weights are fixed. Compute each layer’s cross K/V once. Its query changes with every target token. If a bidirectional encoder receives more source tokens, even earlier memory rows can change. Reusing the old cross cache is then generally wrong.</p>
+<p>Caching avoids repeated projections and old query rows. It does not make attention constant-time: each new query still reads the retained keys and values. Try the exact comparison in the lab.</p></section>
+<section id="lab"><h2>08 &nbsp; Verify it in PyTorch</h2><p><a href="lesson_00.py" download>Download lesson_00.py</a> · <a href="https://github.com/curnow1278/Falco-Lab/blob/main/lesson_00.py">Read source</a></p><pre>python lesson_00.py</pre><p>Read <code>Attention.forward</code>, then <code>Transformer.encode</code> and <code>Transformer.decode</code>. The script checks the causal mask, cross-attention row sums and all 64 final logits against a full uncached pass after each append. CPU PyTorch is sufficient.</p>
+<details><summary>Exercise 1 · Decode with 5 cached rows and 2 new ones. Which keys can each query see?</summary><p>The first new query at position 5 sees keys 0–5. The second sees 0–6. The score shape is [1, 4, 2, 7]. Locate <code>triu(1+s-t)</code> in the script and verify its diagonal offset is 6.</p></details>
+<details><summary>Exercise 2 · How many FP32 bytes do both caches hold after prefill?</summary><p>For one layer, 2 × 1 × 4 × (3 + 4) × 8 × 4 = 1,792 bytes. The leading 2 counts K and V. This counts tensor values, not allocator overhead or weights.</p></details>
+<details><summary>Exercise 3 · Change the cached position offset to zero. What fails?</summary><p>In <code>decode</code>, replace <code>self.embed(ids, p)</code> with <code>self.embed(ids, 0)</code>. Prefill and full recomputation still start at zero, but cached steps now reuse the first position embedding. The logit equality check should fail. Restore p before continuing.</p></details>
+<p><a href="./"><strong>Next: 01 · When can a decoder reuse its past? →</strong></a></p></section>
+<footer><small>PRIMARY REFERENCES</small><p><a href="https://arxiv.org/abs/1706.03762">Vaswani et al. · Attention Is All You Need, §3</a><br><a href="https://arxiv.org/abs/2002.04745">Xiong et al. · On Layer Normalization in the Transformer Architecture</a><br><a href="https://docs.pytorch.org/docs/stable/generated/torch.nn.MultiheadAttention.html">PyTorch · MultiheadAttention</a></p></footer></main></div></body></html>
