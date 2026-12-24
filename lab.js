@@ -1,85 +1,31 @@
 const $ = id => document.getElementById(id);
-const lessons = [...document.querySelectorAll('[data-title]')];
-const done = new Set();
-try { for (const l of lessons) if(localStorage.getItem('falco.1.'+l.id)) done.add(l.id); } catch {}
-lessons.forEach((l,i)=>{
-  l.insertAdjacentHTML('afterbegin',`<b>LESSON 0${i+1} / 04</b><h1>${l.dataset.title}</h1>`);
-  l.insertAdjacentHTML('beforeend',`<a class="next" href="#${lessons[i+1]?.id || 'lab'}">Finish & continue →</a>`);
-  l.querySelector('.next').onclick=()=>{
-    done.add(l.id);
-    try { localStorage.setItem('falco.1.'+l.id,'1'); } catch {}
-  };
-});
-function route(){
-  const pages=[...document.querySelectorAll('section')];
-  const page=pages.find(p=>p.id===location.hash.slice(1)) || $('home');
-  for(const p of pages) p.hidden=p!==page;
-  for(const a of document.querySelectorAll('nav a')){
-    if(a.hash==='#'+(lessons.includes(page)?'home':page.id)) a.setAttribute('aria-current','page');
-    else a.removeAttribute('aria-current');
+function mask(){
+  const p=+$('p').value,t=+$('t').value;
+  $('pv').value=p; $('tv').value=t;
+  const grid=$('grid');grid.replaceChildren();
+  grid.style.gridTemplateColumns=`repeat(${1+p+t}, minmax(0,1fr))`;
+  function cell(label, cls){const x=document.createElement(cls?'i':'span');x.className=cls||'';x.textContent=label;grid.append(x)}
+  cell('');for(let j=0;j<p+t;j++)cell(j);
+  for(let i=0;i<t;i++){
+    cell(p+i);
+    for(let j=0;j<p+t;j++)cell('',j>p+i?'off':j>i?'lost':'ok');
   }
-  $('list').innerHTML=lessons.map((l,i)=>`<a class="card" href="#${l.id}"><i>0${i+1}</i><div><strong>${l.dataset.title}</strong><small>${l.dataset.sub}</small></div><span>${done.has(l.id)?'✓':'›'}</span></a>`).join('');
-  $('progress').textContent=`${done.size} / 4 complete`;
-  document.title=page.querySelector('h1').textContent+' · Falco Lab';
-  window.scrollTo(0,0);
+  $('pairs').textContent=`${p*t} of ${p*t+t*(t+1)/2} valid pairs lost per head.`;
 }
-window.onhashchange=route;
-route();
-const vocab=['red','blue','is','the','color','of','?'];
-const promptWords=color=>['the','color','is',color,'?'];
-for(const word of promptWords('red')){
-  const b=document.createElement('button'); b.textContent=word;
-  b.onclick=()=>{
-    for(const t of $('tokens').children)t.setAttribute('aria-pressed',t===b);
-    $('lookup').textContent=`“${word}” → ID ${vocab.indexOf(word)}`;
-  };
-  $('tokens').append(b);
+function budget(){
+  const heads=+$('headsCount').value, batch=+$('batch').value, length=+$('length').value;
+  const bytes=2*32*heads*128*2;
+  $('bytes').value=`${bytes*length*batch/2**30} GiB total · ${bytes/1024} KiB per token per sequence`;
 }
-$('tokens').children[3].click();
-function lookup(){
-  $('matrix').textContent=promptWords($('word').value).map(w=>`${w.padEnd(6)} ID ${vocab.indexOf(w)}   [${['red','blue','?'].map(t=>Number(w===t)).join(', ')}]`).join('\n');
-}
-$('word').onchange=lookup;lookup();
-const softmax=xs=>{const ex=xs.map(Math.exp);const sum=ex.reduce((a,b)=>a+b);return ex.map(x=>x/sum)};
-const pct=x=>(100*x).toFixed(1)+'%';
-function bars(id,labels,values){
-  $(id).innerHTML=labels.map((w,i)=>`<div class="bar"><span>${w}</span><div><i style="width:${pct(values[i])}"></i></div>${pct(values[i])}</div>`).join('');
-}
-function experiment(){
-  const color=$('color').value,q=Number($('q').value);
-  const attention=softmax([0,0,0,2*q,0]);
-  const logit=4*attention[3];
-  const probs=softmax(vocab.map(w=>w===color?logit:0));
-  $('strength').textContent=q.toFixed(1);
-  bars('positions',promptWords(color),attention);bars('predictions',vocab,probs);
-  $('result').textContent=`Greedy choice: ${color} (${pct(Math.max(...probs))}).`;
-  $('math').textContent=`The color key is 2, so its score is ${q} × 2 = ${(q*2).toFixed(1)}. The other four scores are zero. After softmax the color gets ${pct(attention[3])} of the attention. Our output layer multiplies that weight by 4, giving a logit of ${logit.toFixed(2)}. The other six logits are zero. A second softmax gives the probabilities above.`;
-}
-$('q').oninput=$('color').onchange=experiment;
-$('reset').onclick=()=>{$('color').value='red';$('q').value=2;experiment()};experiment();
-const questions=[
- ['A vocabulary has 10,000 entries. Each embedding has 512 numbers. What shape comes back for 20 tokens?',['10,000 × 512','20 × 512','20 × 10,000'],1,'The lookup selects 20 rows and keeps all 512 columns.'],
- ['How much memory does that full table use in FP32?',['20.48 MB','5.12 MB','40.96 MB'],0,'10,000 × 512 × 4 bytes = 20,480,000 bytes.'],
- ['If “bank” has the same ID in two sentences, when can surrounding words change its representation?',['At the initial token lookup','During contextual attention'],1,'The lookup returns the same row. Attention can read different earlier words.'],
- ['The question mark gives red 93.2% attention. Does that guarantee a 93.2% chance of predicting red?',['Yes','No'],1,'Attention weights positions. Prediction probabilities come from a different softmax over vocabulary logits.'],
- ['When is the first next-token distribution available?',['At the end of prefill','Only after feeding the first generated token back in'],0,'The last prompt row already supplies logits for the first generated token.'],
- ['Append one token to five cached positions. How many keys can its query read?',['Only one','Five','Six'],2,'The cache supplies five keys, and the new position supplies one more.']
-];
-function review(){
-  const solved=new Set();$('quiz').replaceChildren();
-  function tally(){$('score').textContent=`${solved.size} / ${questions.length} correct`+(solved.size===questions.length?' · Unit complete!':'')}
-  questions.forEach(([question,options,answer,why],i)=>{
-    const card=document.createElement('article');card.innerHTML=`<strong>${i+1}. ${question}</strong>`;
-    const feedback=document.createElement('p');feedback.setAttribute('role','status');
-    options.forEach((text,j)=>{
-      const b=document.createElement('button');b.textContent=text;card.append(b);
-      b.onclick=()=>{
-        for(const other of card.querySelectorAll('button'))other.className='';
-        b.className=j===answer?'right':'wrong';
-        if(j===answer)solved.add(i);else solved.delete(i);
-        feedback.textContent=(j===answer?'Correct. ':'Try again. ')+why;tally();
-      };
-    });card.append(feedback);$('quiz').append(card);
-  });tally();
-}
-$('again').onclick=()=>{review();window.scrollTo(0,0)};review();
+for(const id of ['p','t']) $(id).oninput=mask;
+for(const id of ['headsCount','batch','length']) $(id).onchange=budget;
+mask();budget();
+function add(id,...values){const row=$(id).insertRow();for(const v of values)row.insertCell().textContent=v}
+const faults={mask:'Upper-left mask',position:'Reset RoPE',stale:'Reused edited prefix'};
+for(const [k,v] of Object.entries(measurements.errors))add('errors',faults[k]||k,v.toExponential(2));
+const ms=([median,iqr])=>`${(median/1000).toFixed(2)} (${(iqr/1000).toFixed(2)})`;
+for(const [p,f,c] of measurements.times)add('times',p,ms(f),ms(c),(f[0]/c[0]).toFixed(1)+'×');
+$('env').textContent=`Intel Core Ultra 5 125H · PyTorch ${measurements.torch} · FP32 · one CPU thread · batch 1 · blocked_autorange ≥ 1 s per case. Frozen run, not timed in your browser.`;
+const links=[...document.querySelectorAll('nav a')];
+function track(){let active=links[0];for(const a of links)if($(a.hash.slice(1)).getBoundingClientRect().top<145)active=a;for(const a of links)a.classList.toggle('active',a===active)}
+window.addEventListener('scroll',track,{passive:true});track();
