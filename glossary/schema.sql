@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS entries (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, term TEXT NOT NULL, normalized TEXT UNIQUE NOT NULL,
+ lesson TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', answer TEXT, started INTEGER,
+ created INTEGER NOT NULL, lease TEXT
+);
+CREATE INDEX IF NOT EXISTS pending ON entries(state,id);

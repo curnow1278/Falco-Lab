@@ -1,0 +1,7 @@
+name = "falco-glossary-1278"
+pages_build_output_dir = "public"
+compatibility_date = "2025-10-01"
+[[d1_databases]]
+binding = "DB"
+database_name = "falco-lab-glossary"
+database_id = "c70d9e75-3f2d-4141-aac5-ff217dabf049"
