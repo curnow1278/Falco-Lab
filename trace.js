@@ -14,12 +14,11 @@ function softmax(row){
   const sum=e.reduce((a,b)=>a+b);
   return e.map(v=>v/sum);
 }
-function matrix(name,m,col=-1,sky=false){
-  return `<div class="matrix"><small>${name}</small><table aria-label="${name}">${m.map((r,i)=>`<tr>${r.map((n,j)=>`<td class="${j===col||sky&&i===1?'selected':''}">${fmt(n)}</td>`).join('')}</tr>`).join('')}</table></div>`;
-}
 function column(j){
-  $('project').innerHTML=matrix('le · X',x)+' × '+matrix('WQ',Wq,j)+' = '+matrix('Query',[q],j);
-  $('calculation').textContent=x[0].map((n,i)=>`${n} × (${Wq[i][j]})`).join(' + ')+` = ${q[j]}`;
+  const tex=String.raw;
+  const matrix=(rows,mark)=>tex`\begin{bmatrix}${rows.map(r=>r.map((n,i)=>i===mark?tex`\textcolor{#0066cc}{${n}}`:n).join('&')).join('\\\\')}\end{bmatrix}`;
+  displayMath('project',tex`\underbrace{${matrix(x)}}_{x_{\rm le}}\,\underbrace{${matrix(Wq,j)}}_{W_Q}=\underbrace{${matrix([q],j)}}_{q_{\rm le}}`);
+  displayMath('calculation',x[0].map((n,i)=>`${n} \\cdot (${Wq[i][j]})`).join(' + ')+` = ${q[j]}`);
   for(let i=0;i<2;i++)$('col'+i).setAttribute('aria-pressed',i===j);
 }
 $('col0').onclick=()=>column(0);$('col1').onclick=()=>column(1);column(0);
@@ -38,11 +37,9 @@ function experiment(){
   $('kout').textContent=k[1][0];$('vout').textContent=v[1][0];
   const scores=k.map(r=>dot(q,r)/Math.sqrt(q.length)),a=softmax(scores),y=mul([a],v)[0];
   $('routes').innerHTML=diagram(a);
-  if(!$('heroGraph').children.length)$('heroGraph').innerHTML=diagram(a,true)+'<div>One query. Four source words. One weighted sum.</div>';
-  $('mix').innerHTML=`<div><small>Weight on sky</small><strong>${percent(a[1])}</strong></div><div><small>Output vector Y</small><strong>${vec(y)}</strong></div>`;
-  $('why').textContent=`The key ${vec(k[1])} gives sky a score of ${fmt(scores[1])}. Its contribution to the first output coordinate is ${fmt(a[1])} × ${v[1][0]} ≈ ${fmt(a[1]*v[1][0])}. Blue contributes ${fmt(-a[3])}; the other two contribute zero.`;
-  $('matrices').innerHTML=matrix('Z',z,-1,true)+matrix('WK',Wk)+matrix('WV',Wv)+matrix('K',k,-1,true)+matrix('V',v,-1,true);
-  $('mathRow').innerHTML=`<div class="eq">Scores = ${vec(scores)}<br>A = ${vec(a)}<br>Y = ${a.map((w,j)=>`${fmt(w)} × ${vec(v[j])}`).join(' + ')}<br>≈ ${vec(y)}</div>`;
+  $('mix').innerHTML=`<div><small>Weight assigned by le to sky</small><strong>${percent(a[1])}</strong></div><div><small>Head output at le</small><strong id="headResult"></strong></div>`;
+  katex.render(vec(y),$('headResult'));
+  displayMath('why',String.raw`\begin{aligned}s_{\rm le,sky}&=\frac{2\cdot(${k[1][0]})+0\cdot0}{\sqrt{2}}\\ &\approx ${fmt(scores[1])}\\[4pt]a_{\rm le,sky}&=\frac{e^{s_{\rm le,sky}}}{3+e^{s_{\rm le,sky}}}\approx ${fmt(a[1])}\\[4pt]y_{\rm le}[0]&\approx ${fmt(a[1])}\cdot(${v[1][0]})-${fmt(a[3])}\\ &\approx ${fmt(y[0])}\end{aligned}`);
 }
 $('key').oninput=$('value').oninput=experiment;
 $('resetHead').onclick=()=>{$('key').value=2;$('value').value=1;experiment()};experiment();
@@ -52,7 +49,7 @@ function masks(){
   const a=softmax(logits);
   $('maskplot').innerHTML=['le','ciel','PAD','PAD'].map((w,i)=>`<div class="${a[i]?'on':''}"><div><span style="height:${100*a[i]}%"></span></div><strong>${w}</strong>${a[i]?percent(a[i]):'Hidden'}</div>`).join('');
   $('verdict').textContent=causal?(padding?'Only “le” is visible. The target answer and both filler slots are blocked.':'No change here. Both PAD slots are already to the right of “le”, so causality hides them too.'):padding?'The padding is gone, but “le” can still see its answer, “ciel”. This visibility is fine for an encoder, not for next-token training.':'Half the weight goes to filler. Another quarter goes straight to the answer. Both problems are visible now.';
-  $('maskmath').textContent=`softmax([${logits.map(n=>n===0?'0':'−∞').join(', ')}]) = ${vec(a)}`;
+  displayMath('maskmath',String.raw`\begin{gathered}\operatorname{softmax}\left([${logits.map(n=>n===0?'0':'-\\infty').join(',')}]\right)\\= ${vec(a)}\end{gathered}`);
 }
 $('causal').onchange=$('padding').onchange=masks;masks();
 function timeline(){
@@ -71,7 +68,7 @@ function timeline(){
 $('step').oninput=timeline;
 $('prev').onclick=()=>{$('step').stepDown();timeline()};$('next').onclick=()=>{$('step').stepUp();timeline()};timeline();
 function visibility(change=false){
-  const call=$('call').value, target=['BOS','le','ciel'];
+  const call=$('call').value, target=['BOS','le'];
   const queries=call==='encoder'?words:target, keys=call==='self'?target:words;
   if(change){const previous=Math.min(queries.length-1,Number($('query').value||1));
     $('query').replaceChildren(...queries.map((word,i)=>new Option(word,i)));$('query').value=previous;}
